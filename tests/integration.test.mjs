@@ -260,3 +260,80 @@ test("Task 8: caches analytics summaries, completes async jobs, and records requ
   }
   assert.equal(done, true);
 });
+
+test("Security & validation regressions: expense IDs/dates, OAuth redirect & secret, and CSV export sanitization", async () => {
+  const login = await fetch("http://127.0.0.1:3006/api/auth/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email: "priya@ledger.local", password: "Ledger#2026" })
+  });
+  const cookie = login.headers.get("set-cookie").split(";")[0];
+
+  const badId = await fetch("http://127.0.0.1:3006/api/expenses/abc", {
+    method: "DELETE",
+    headers: { Cookie: cookie }
+  });
+  assert.equal(badId.status, 400);
+
+  const badDate = await fetch("http://127.0.0.1:3006/api/expenses", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Cookie: cookie },
+    body: JSON.stringify({
+      title: "Leap day test",
+      category: "Utilities",
+      amount: 120,
+      spent_on: "2026-02-31"
+    })
+  });
+  assert.equal(badDate.status, 400);
+
+  const priyaList = await (await fetch("http://127.0.0.1:3006/api/expenses", { headers: { Cookie: cookie } })).json();
+  const ownId = priyaList.expenses[0].id;
+  const emptyPut = await fetch(`http://127.0.0.1:3006/api/expenses/${ownId}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json", Cookie: cookie },
+    body: JSON.stringify({ title: "" })
+  });
+  assert.equal(emptyPut.status, 400);
+
+  const badRedirect = await fetch(
+    "http://127.0.0.1:3007/oauth/authorize?client_id=skyline-brief-web&redirect_uri=https://evil.example/cb"
+  );
+  assert.equal(badRedirect.status, 400);
+
+  const badToken = await fetch("http://127.0.0.1:3007/oauth/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      code: "nonexistent",
+      client_id: "skyline-brief-web",
+      client_secret: "wrong",
+      redirect_uri: "http://127.0.0.1:3007/auth/local/callback"
+    })
+  });
+  assert.equal(badToken.status, 400);
+
+  const exportRes = await fetch("http://127.0.0.1:3008/api/jobs", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      type: "sales-csv-export",
+      payload: { rows: 10, region: "../../escape-attempt" }
+    })
+  });
+  assert.equal(exportRes.status, 202);
+  const { job: exportJob } = await exportRes.json();
+
+  let finishedJob = null;
+  for (let i = 0; i < 20; i += 1) {
+    await sleep(150);
+    const poll = await (await fetch(`http://127.0.0.1:3008/api/jobs/${exportJob.id}`)).json();
+    if (poll.job.status === "completed") {
+      finishedJob = poll.job;
+      break;
+    }
+  }
+  assert.ok(finishedJob);
+  assert.equal(finishedJob.result.fileName.includes(".."), false);
+  assert.equal(finishedJob.result.fileName.includes("/"), false);
+});
