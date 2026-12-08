@@ -137,8 +137,10 @@ class PersistentJobQueue {
 
   async runHandler(job) {
     if (job.type === "sales-csv-export") {
-      const totalRows = Number(job.payload.rows) || 1800;
-      const region = String(job.payload.region || "South-India");
+      const rawRows = Number(job.payload.rows);
+      const totalRows = Number.isFinite(rawRows) && rawRows > 0 ? Math.min(Math.trunc(rawRows), 25000) : 1800;
+      const rawRegion = String(job.payload.region || "South-India");
+      const safeRegion = rawRegion.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "") || "region";
       const lines = ["order_id,region,category,units,amount_inr"];
       let revenue = 0;
 
@@ -146,7 +148,7 @@ class PersistentJobQueue {
         const amount = 250 + ((i * 73) % 4200);
         revenue += amount;
         const cat = ["Hardware", "Cloud", "Support", "Training"][i % 4];
-        lines.push(`ORD-${10000 + i},${region},${cat},${(i % 5) + 1},${amount}`);
+        lines.push(`ORD-${10000 + i},${rawRegion.replace(/[\r\n,]+/g, " ")},${cat},${(i % 5) + 1},${amount}`);
         if (i % 450 === 0) {
           job.progress = Math.min(90, Math.round((i / totalRows) * 100));
           job.updatedAt = new Date().toISOString();
@@ -155,8 +157,12 @@ class PersistentJobQueue {
         }
       }
 
-      const fileName = `${job.id.toLowerCase()}-${region.toLowerCase()}.csv`;
-      fs.writeFileSync(path.join(EXPORT_DIR, fileName), lines.join("\n"), "utf8");
+      const fileName = `${job.id.toLowerCase()}-${safeRegion}.csv`;
+      const exportPath = path.resolve(EXPORT_DIR, fileName);
+      if (!exportPath.startsWith(path.resolve(EXPORT_DIR) + path.sep)) {
+        throw new Error("Invalid export filename.");
+      }
+      fs.writeFileSync(exportPath, lines.join("\n"), "utf8");
 
       return {
         rowsProcessed: totalRows,

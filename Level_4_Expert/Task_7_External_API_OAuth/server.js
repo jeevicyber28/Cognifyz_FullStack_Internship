@@ -44,6 +44,16 @@ function escapeHtml(text) {
     .replace(/"/g, "&quot;");
 }
 
+function isSafeLocalRedirect(rawUrl, expectedHost) {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
+    return parsed.host === expectedHost || parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost";
+  } catch {
+    return false;
+  }
+}
+
 // --- Built-in RFC-6749 OAuth 2.0 Authorization Server Endpoints ---
 app.get("/oauth/authorize", (req, res) => {
   const clientId = String(req.query.client_id || "");
@@ -51,7 +61,7 @@ app.get("/oauth/authorize", (req, res) => {
   const scope = String(req.query.scope || "read:profile read:weather");
   const state = String(req.query.state || "");
 
-  if (clientId !== oauth.LOCAL_CLIENT_ID || !redirectUri.startsWith("http")) {
+  if (clientId !== oauth.LOCAL_CLIENT_ID || !isSafeLocalRedirect(redirectUri, req.get("host"))) {
     return res.status(400).send("Invalid OAuth client_id or redirect_uri.");
   }
 
@@ -107,6 +117,10 @@ app.post("/oauth/authorize", (req, res) => {
   const scope = String(req.body.scope || "read:profile");
   const state = String(req.body.state || "");
   const displayName = String(req.body.displayName || "OAuth Developer").trim().slice(0, 60);
+
+  if (!isSafeLocalRedirect(redirectUri, req.get("host"))) {
+    return res.status(400).send("Invalid OAuth redirect_uri.");
+  }
 
   const handle = displayName.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "dev-user";
   const code = oauth.issueAuthorizationCode({

@@ -22,16 +22,24 @@ function extractToken(req) {
   return null;
 }
 
+function verifySessionToken(token) {
+  const payload = jwt.verify(token, JWT_SECRET, { algorithms: ["HS256"] });
+  const userId = Number(payload.sub);
+  if (!Number.isInteger(userId) || userId <= 0) {
+    throw new Error("Invalid token subject");
+  }
+  return {
+    id: userId,
+    email: payload.email,
+    name: payload.name
+  };
+}
+
 function readOptionalUser(req) {
   const token = extractToken(req);
   if (!token) return null;
   try {
-    const payload = jwt.verify(token, JWT_SECRET);
-    return {
-      id: Number(payload.sub),
-      email: payload.email,
-      name: payload.name
-    };
+    return verifySessionToken(token);
   } catch {
     return null;
   }
@@ -46,12 +54,7 @@ function requireAuth(req, res, next) {
   }
 
   try {
-    const payload = jwt.verify(token, JWT_SECRET);
-    req.user = {
-      id: Number(payload.sub),
-      email: payload.email,
-      name: payload.name
-    };
+    req.user = verifySessionToken(token);
     next();
   } catch {
     return res.status(401).json({

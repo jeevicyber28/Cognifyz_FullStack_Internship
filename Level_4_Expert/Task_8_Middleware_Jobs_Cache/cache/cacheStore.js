@@ -36,20 +36,30 @@ class LruTtlCache {
   }
 
   set(key, value, ttlMs = this.defaultTtlMs) {
+    const validTtl = Number.isFinite(ttlMs) && ttlMs > 0 ? ttlMs : this.defaultTtlMs;
+    const now = Date.now();
+
     if (this.store.has(key)) {
       this.store.delete(key);
     } else if (this.store.size >= this.maxEntries) {
-      const oldestKey = this.store.keys().next().value;
-      if (oldestKey !== undefined) {
-        this.store.delete(oldestKey);
-        this.stats.evictions += 1;
+      for (const [existingKey, entry] of this.store.entries()) {
+        if (entry.expiresAt <= now) {
+          this.store.delete(existingKey);
+        }
+      }
+      if (this.store.size >= this.maxEntries) {
+        const oldestKey = this.store.keys().next().value;
+        if (oldestKey !== undefined) {
+          this.store.delete(oldestKey);
+          this.stats.evictions += 1;
+        }
       }
     }
 
     this.store.set(key, {
       value,
-      createdAt: Date.now(),
-      expiresAt: Date.now() + ttlMs
+      createdAt: now,
+      expiresAt: now + validTtl
     });
   }
 

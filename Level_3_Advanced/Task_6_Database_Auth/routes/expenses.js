@@ -13,6 +13,19 @@ const CATEGORIES = [
   "Other"
 ];
 
+function parsePositiveId(rawId) {
+  if (!/^\d+$/.test(String(rawId || ""))) return null;
+  const parsed = Number(rawId);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
+}
+
+function isValidIsoDate(value) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [y, m, d] = value.split("-").map(Number);
+  const utc = new Date(Date.UTC(y, m - 1, d));
+  return utc.getUTCFullYear() === y && utc.getUTCMonth() === m - 1 && utc.getUTCDate() === d;
+}
+
 router.use(requireAuth);
 
 router.get("/", (req, res) => {
@@ -70,8 +83,8 @@ router.post("/", (req, res) => {
   if (!Number.isFinite(amount) || amount <= 0 || amount > 10000000) {
     return res.status(400).json({ error: "Amount must be a positive number." });
   }
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(spentOn)) {
-    return res.status(400).json({ error: "Date must use YYYY-MM-DD format." });
+  if (!isValidIsoDate(spentOn)) {
+    return res.status(400).json({ error: "Date must use a valid YYYY-MM-DD calendar date." });
   }
 
   const result = execute(
@@ -88,7 +101,10 @@ router.post("/", (req, res) => {
 });
 
 router.put("/:id", (req, res) => {
-  const expenseId = Number(req.params.id);
+  const expenseId = parsePositiveId(req.params.id);
+  if (!expenseId) {
+    return res.status(400).json({ error: "Invalid expense id." });
+  }
   const existing = queryOne("SELECT * FROM expenses WHERE id = ?", [expenseId]);
 
   if (!existing) {
@@ -98,10 +114,10 @@ router.put("/:id", (req, res) => {
     return res.status(403).json({ error: "Forbidden: you do not own this record." });
   }
 
-  const title = String(req.body.title || existing.title).trim();
-  const category = String(req.body.category || existing.category).trim();
+  const title = req.body.title !== undefined ? String(req.body.title).trim() : existing.title;
+  const category = req.body.category !== undefined ? String(req.body.category).trim() : existing.category;
   const amount = req.body.amount !== undefined ? Number(req.body.amount) : Number(existing.amount);
-  const spentOn = String(req.body.spent_on || existing.spent_on).trim();
+  const spentOn = req.body.spent_on !== undefined ? String(req.body.spent_on).trim() : existing.spent_on;
   const note = req.body.note !== undefined ? String(req.body.note).trim() : existing.note;
 
   if (
@@ -111,7 +127,7 @@ router.put("/:id", (req, res) => {
     !Number.isFinite(amount) ||
     amount <= 0 ||
     amount > 10000000 ||
-    !/^\d{4}-\d{2}-\d{2}$/.test(spentOn)
+    !isValidIsoDate(spentOn)
   ) {
     return res.status(400).json({ error: "Invalid expense update fields." });
   }
@@ -129,7 +145,10 @@ router.put("/:id", (req, res) => {
 });
 
 router.delete("/:id", (req, res) => {
-  const expenseId = Number(req.params.id);
+  const expenseId = parsePositiveId(req.params.id);
+  if (!expenseId) {
+    return res.status(400).json({ error: "Invalid expense id." });
+  }
   const existing = queryOne("SELECT id, user_id FROM expenses WHERE id = ?", [expenseId]);
 
   if (!existing) {

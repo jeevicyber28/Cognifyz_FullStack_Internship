@@ -8,9 +8,26 @@ const authCodes = new Map();
 const activeTokens = new Map();
 const sessions = new Map();
 
+function timingSafeEqualStrings(a, b) {
+  if (typeof a !== "string" || typeof b !== "string") return false;
+  const bufA = Buffer.from(a, "utf8");
+  const bufB = Buffer.from(b, "utf8");
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function pruneExpired(map, now = Date.now()) {
+  for (const [k, v] of map.entries()) {
+    if (v.expiresAt !== undefined && v.expiresAt <= now) {
+      map.delete(k);
+    }
+  }
+}
+
 function createOAuthState(provider) {
+  pruneExpired(pendingStates);
   const state = crypto.randomBytes(16).toString("hex");
-  pendingStates.set(state, { provider, createdAt: Date.now() });
+  pendingStates.set(state, { provider, expiresAt: Date.now() + 10 * 60 * 1000 });
   return state;
 }
 
@@ -20,13 +37,14 @@ function consumeOAuthState(state, expectedProvider) {
   if (!entry || entry.provider !== expectedProvider) {
     return false;
   }
-  return Date.now() - entry.createdAt < 10 * 60 * 1000;
+  return entry.expiresAt > Date.now();
 }
 
 function issueAuthorizationCode({ clientId, redirectUri, scope, user }) {
   if (clientId !== LOCAL_CLIENT_ID) {
     return null;
   }
+  pruneExpired(authCodes);
   const code = crypto.randomBytes(18).toString("hex");
   authCodes.set(code, {
     clientId,
@@ -45,15 +63,21 @@ function exchangeLocalCode({ code, clientId, clientSecret, redirectUri }) {
   if (!record || record.expiresAt < Date.now()) {
     return null;
   }
-  if (record.clientId !== clientId || clientSecret !== LOCAL_CLIENT_SECRET || record.redirectUri !== redirectUri) {
+  if (
+    record.clientId !== clientId ||
+    !timingSafeEqualStrings(clientSecret, LOCAL_CLIENT_SECRET) ||
+    record.redirectUri !== redirectUri
+  ) {
     return null;
   }
 
+  pruneExpired(activeTokens);
   const accessToken = crypto.randomBytes(24).toString("hex");
   activeTokens.set(accessToken, {
     user: record.user,
     scope: record.scope,
-    issuedAt: Date.now()
+    issuedAt: Date.now(),
+    expiresAt: Date.now() + 3600 * 1000
   });
 
   return {
@@ -66,7 +90,12 @@ function exchangeLocalCode({ code, clientId, clientSecret, redirectUri }) {
 
 function lookupLocalUserByToken(accessToken) {
   const entry = activeTokens.get(accessToken);
-  return entry ? { ...entry.user, scope: entry.scope } : null;
+  if (!entry) return null;
+  if (entry.expiresAt <= Date.now()) {
+    activeTokens.delete(accessToken);
+    return null;
+  }
+  return { ...entry.user, scope: entry.scope };
 }
 
 function createSession(user) {
