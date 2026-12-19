@@ -1,7 +1,7 @@
 class LruTtlCache {
   constructor({ maxEntries = 50, defaultTtlMs = 30000 } = {}) {
-    this.maxEntries = maxEntries;
-    this.defaultTtlMs = defaultTtlMs;
+    this.maxEntries = Number.isFinite(maxEntries) && maxEntries > 0 ? Math.floor(maxEntries) : 50;
+    this.defaultTtlMs = Number.isFinite(defaultTtlMs) && defaultTtlMs > 0 ? defaultTtlMs : 30000;
     this.store = new Map();
     this.stats = {
       hits: 0,
@@ -19,7 +19,7 @@ class LruTtlCache {
       return null;
     }
 
-    if (Date.now() > entry.expiresAt) {
+    if (Date.now() >= entry.expiresAt) {
       this.store.delete(key);
       this.stats.misses += 1;
       return null;
@@ -64,6 +64,7 @@ class LruTtlCache {
   }
 
   recordLatency(isHit, ms) {
+    if (!Number.isFinite(ms) || ms < 0) return;
     if (isHit) {
       this.stats.totalHitLatencyMs += ms;
     } else {
