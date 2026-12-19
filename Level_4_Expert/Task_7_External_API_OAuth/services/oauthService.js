@@ -41,7 +41,7 @@ function consumeOAuthState(state, expectedProvider) {
 }
 
 function issueAuthorizationCode({ clientId, redirectUri, scope, user }) {
-  if (clientId !== LOCAL_CLIENT_ID) {
+  if (clientId !== LOCAL_CLIENT_ID || typeof redirectUri !== "string" || !redirectUri.trim()) {
     return null;
   }
   pruneExpired(authCodes);
@@ -60,7 +60,7 @@ function exchangeLocalCode({ code, clientId, clientSecret, redirectUri }) {
   const record = authCodes.get(code);
   authCodes.delete(code);
 
-  if (!record || record.expiresAt < Date.now()) {
+  if (!record || record.expiresAt <= Date.now()) {
     return null;
   }
   if (
@@ -99,15 +99,21 @@ function lookupLocalUserByToken(accessToken) {
 }
 
 function createSession(user) {
+  pruneExpired(sessions);
   const sid = crypto.randomBytes(20).toString("hex");
-  sessions.set(sid, { user, createdAt: Date.now() });
+  sessions.set(sid, { user, createdAt: Date.now(), expiresAt: Date.now() + 24 * 3600 * 1000 });
   return sid;
 }
 
 function getSession(sid) {
   if (!sid) return null;
   const entry = sessions.get(sid);
-  return entry ? entry.user : null;
+  if (!entry) return null;
+  if (entry.expiresAt !== undefined && entry.expiresAt <= Date.now()) {
+    sessions.delete(sid);
+    return null;
+  }
+  return entry.user;
 }
 
 function deleteSession(sid) {
